@@ -414,13 +414,14 @@ const manualPipe = async (readable, writable, close) => {
     const reader = readable.getReader({mode: 'byob'});
     try {
         while (true) {
-            if (transferred >= checkInterval && (transferred = 0, writable.bufferedAmount > wsHighWaterMark)) {
-                while (writable.bufferedAmount > checkInterval) {
-                    if (writable.readyState !== undefined && writable.readyState !== 1) throw new Error("socket closed");
-                    await scheduler.wait((waitMs * (0.8 + Math.random() * 0.4)) | 0);
-                    if (waitMs < 256) waitMs <<= 1;
+            if (transferred >= checkInterval) {
+                if (writable.bufferedAmount > wsHighWaterMark) {
+                    while (writable.bufferedAmount > checkInterval) {
+                        if (writable.readyState !== undefined && writable.readyState !== 1) throw new Error("socket closed");
+                        await scheduler.wait(waitMs), waitMs < 128 && (waitMs <<= 1);
+                    }
                 }
-                waitMs = 4;
+                transferred = 0, waitMs > 4 && (waitMs >>= 1);
             }
             if (offset > 0 && protectFlush) {
                 ({done, value} = await reader.read(new Uint8Array(spareBuffer, 0, maxChunkLen)));
@@ -431,8 +432,7 @@ const manualPipe = async (readable, writable, close) => {
                 isReading = false, bufferView = new Uint8Array(value.buffer);
             }
             if (done) break;
-            const chunkLen = value.byteLength;
-            offset += chunkLen, needsFlush || offset > safeBufferSize ? flushBuffer() : (protectFlush = chunkLen < maxChunkLen, timerId ||= setTimeout(flushBuffer, 2));
+            offset += value.byteLength, needsFlush || offset > safeBufferSize ? flushBuffer() : (protectFlush = value.byteLength < maxChunkLen, timerId ||= setTimeout(flushBuffer, waitMs >> 2));
         }
     } catch {offset = 0, close?.()} finally {isReading = false, flushBuffer()}
 };
